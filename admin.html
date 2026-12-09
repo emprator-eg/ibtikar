@@ -160,6 +160,46 @@ font-weight:800;font-size:13px;padding:11px 18px;border-radius:11px;opacity:0;po
   var KEY = "ibtikar_admin_v1";
   var DB = {pw: DEFAULT_PW, orders: [], settings: {wa:"201067763081", vf:"01067763081"}};
 
+  /* ---------- store (Google Sheet via Apps Script) ---------- */
+  var STORE_URL = "https://script.google.com/macros/s/AKfycbwBERILZzSG48nakkKn4PGxRfFsKhRl2I5_84UG3gseMbzXsx_PBiji7dVkR13vqSUORg/exec";
+  var ADMIN_TOKEN = "ibadm5e8b4d70c6a1";
+
+  function storeUrl(qs){ return STORE_URL + "?token=" + ADMIN_TOKEN + "&" + qs; }
+  function storeList(cb){
+    fetch(storeUrl("action=list"), {mode:"cors"}).then(function(r){ return r.json(); }).then(function(j){
+      cb(j && j.ok ? j.orders : null);
+    }).catch(function(){ cb(null); });
+  }
+  function storeAdd(data, cb){
+    var u = STORE_URL + "?action=add&token=ibadd7f3c91a2&data=" + encodeURIComponent(JSON.stringify(data));
+    fetch(u, {mode:"cors"}).then(function(r){ return r.json(); }).then(function(j){ cb(j && j.ok ? j.id : null); }).catch(function(){ cb(null); });
+  }
+  function storeUpdate(o, patch){
+    if(!o || !o.sid) return;
+    var u = storeUrl("action=update&data=" + encodeURIComponent(JSON.stringify({id: o.sid, patch: patch})));
+    fetch(u, {mode:"cors"}).catch(function(){});
+  }
+  function fromRow(r){
+    return {
+      id: r.id, sid: r.id, code: "", status: r.status || "new",
+      data: {name:r.name||"", who:r.who||"", type:r.type||"", field:r.field||"", colors:r.colors||"",
+             look:r.look||"", pages:r.pages||"", numbers:r.numbers||"", links:r.links||"", loc:r.loc||"", notes:r.notes||""},
+      created: r.ts || "", clientName: r.name || "",
+      approvedAt: (typeof r.approvedAt === "number" ? r.approvedAt : (r.approvedAt ? Date.parse(r.approvedAt) : null)),
+      deliveredAt: r.deliveredAt || null, link: r.link || "", user: r.user || "", pass: r.pass || ""
+    };
+  }
+  function hydrate(){
+    storeList(function(rows){
+      if(rows === null) return;
+      var local = DB.orders.filter(function(o){ return !o.sid; });
+      DB.orders = rows.map(fromRow).concat(local);
+      save(); render();
+      var n = $("#syncMsg");
+      if(n){ n.textContent = "متزامن ✓ (" + rows.length + " طلب)"; setTimeout(function(){ n.textContent = ""; }, 2500); }
+    });
+  }
+
   function $(s,r){return (r||document).querySelector(s);}
   function $$(s,r){return Array.prototype.slice.call((r||document).querySelectorAll(s));}
   function load(){
@@ -196,7 +236,7 @@ font-weight:800;font-size:13px;padding:11px 18px;border-radius:11px;opacity:0;po
 
   /* ---------- gate ---------- */
   var gate = $("#gate");
-  function unlock(){ gate.classList.add("hide"); render(); }
+  function unlock(){ gate.classList.add("hide"); render(); hydrate(); }
   $("#pwBtn").addEventListener("click", function(){
     var v = $("#pwInput").value;
     if(v === DB.pw){ unlock(); } else { $("#pwMsg").textContent = "كلمة السر مش صح"; }
@@ -252,7 +292,12 @@ font-weight:800;font-size:13px;padding:11px 18px;border-radius:11px;opacity:0;po
     if(!v.trim()){ $("#importMsg").textContent = "الصق الكود الأول."; return; }
     var r = addOrderFromText(v);
     $("#importMsg").textContent = r.ok ? "تم إضافة الطلب ✓" : r.msg;
-    if(r.ok){ $("#importBox").value = ""; render(); }
+    if(r.ok){
+      $("#importBox").value = "";
+      var o = DB.orders[0];
+      if(o && !o.sid){ storeAdd(o.data, function(id){ if(id){ o.sid = id; save(); } }); }
+      render();
+    }
   });
   $("#manualBtn").addEventListener("click", function(){
     var name = prompt("اسم النشاط أو العميل:");
@@ -261,6 +306,7 @@ font-weight:800;font-size:13px;padding:11px 18px;border-radius:11px;opacity:0;po
     var type = prompt("نوع المشروع (موقع / متجر / حجز ...):") || "موقع";
     var o = {id:"o"+Date.now(), code:"", data:{name:name, who:phone, type:type, field:"", colors:"", look:"", pages:"", numbers:phone, links:"", loc:"", notes:""}, status:"new", created:nowStr(), approvedAt:null, deliveredAt:null, link:"", user:"", pass:""};
     DB.orders.unshift(o); save(); render(); toast("تم إضافة طلب يدوي");
+    storeAdd(o.data, function(id){ if(id){ o.sid = id; save(); } });
   });
 
   function renderOrders(){
@@ -297,7 +343,9 @@ font-weight:800;font-size:13px;padding:11px 18px;border-radius:11px;opacity:0;po
     $$("[data-approve]").forEach(function(b){ b.addEventListener("click", function(){
       var o = findOrder(b.getAttribute("data-approve"));
       if(!o) return;
-      o.status = "approved"; o.approvedAt = Date.now(); save(); render(); toast("تمت الموافقة، الطلب راح لاستلام AI");
+      o.status = "approved"; o.approvedAt = Date.now(); save();
+      storeUpdate(o, {status:"approved", approvedAt: o.approvedAt});
+      render(); toast("تمت الموافقة، الطلب راح لاستلام AI");
     });});
     $$("[data-goto]").forEach(function(b){ b.addEventListener("click", function(){
       $$(".tabs button")[1].click(); window.scrollTo({top:0,behavior:"smooth"});
@@ -363,12 +411,13 @@ font-weight:800;font-size:13px;padding:11px 18px;border-radius:11px;opacity:0;po
         var f = inp.getAttribute("data-f");
         if(f === "name") o.clientName = inp.value.trim(); else o[f] = inp.value.trim();
         save();
+        var p = {}; p[f] = inp.value.trim(); storeUpdate(o, p);
       });
     });
     $$("[data-genpass]").forEach(function(b){ b.addEventListener("click", function(){
       var o = findOrder(b.getAttribute("data-genpass")); if(!o) return;
       o.pass = genPass(); if(!o.user) o.user = "client" + String(DB.orders.length).padStart(2,"0");
-      save(); renderDeliver(); toast("تم توليد باسورد");
+      save(); storeUpdate(o, {pass: o.pass, user: o.user}); renderDeliver(); toast("تم توليد باسورد");
     });});
     $$("[data-mkcode]").forEach(function(b){ b.addEventListener("click", function(){
       var o = findOrder(b.getAttribute("data-mkcode")); if(!o) return;
@@ -380,7 +429,9 @@ font-weight:800;font-size:13px;padding:11px 18px;border-radius:11px;opacity:0;po
     $$("[data-copylink]").forEach(function(b){ b.addEventListener("click", function(){ copy(b.getAttribute("data-copylink")); }); });
     $$("[data-mark]").forEach(function(b){ b.addEventListener("click", function(){
       var o = findOrder(b.getAttribute("data-mark")); if(!o) return;
-      o.status = "delivered"; o.deliveredAt = nowStr(); save(); renderDeliver(); toast("تم تسجيل التسليم");
+      o.status = "delivered"; o.deliveredAt = nowStr(); save();
+      storeUpdate(o, {status:"delivered", deliveredAt: o.deliveredAt});
+      renderDeliver(); toast("تم تسجيل التسليم");
     });});
     $$("[data-wamsg]").forEach(function(b){ b.addEventListener("click", function(){
       var o = findOrder(b.getAttribute("data-wamsg")); if(!o) return;
