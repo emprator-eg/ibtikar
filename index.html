@@ -534,6 +534,8 @@ footer{border-top:1px solid var(--line2);padding:44px 0 30px;margin-top:20px;bac
 (function(){
   "use strict";
   var WA_NUMBER = "201067763081";
+  var STORE_URL = "https://script.google.com/macros/s/AKfycbwBERILZzSG48nakkKn4PGxRfFsKhRl2I5_84UG3gseMbzXsx_PBiji7dVkR13vqSUORg/exec";
+  var ADD_TOKEN = "ibadd7f3c91a2";
   var WA_DISPLAY = "01067763081";
 
   /* ---------- helpers ---------- */
@@ -681,6 +683,18 @@ footer{border-top:1px solid var(--line2);padding:44px 0 30px;margin-top:20px;bac
     ];
     return lines.join("\n");
   }
+  function sendToStore(){
+    var a = answers || {};
+    var payload = {
+      name: a.name || "", phone: a.numbers || "", type: a.type || "", field: a.field || "",
+      colors: a.colors || "", look: a.look || "", pages: a.pages || "", numbers: a.numbers || "",
+      links: a.links || "", loc: a.loc || "", notes: a.notes || "", who: a.who || ""
+    };
+    try{
+      var url = STORE_URL + "?action=add&token=" + ADD_TOKEN + "&data=" + encodeURIComponent(JSON.stringify(payload));
+      fetch(url, {mode:"cors"}).catch(function(){});
+    }catch(e){}
+  }
   function finish(){
     finished = true;
     var a = answers;
@@ -707,10 +721,11 @@ footer{border-top:1px solid var(--line2);padding:44px 0 30px;margin-top:20px;bac
     sendBtn.href = "https://wa.me/" + WA_NUMBER + "?text=" + encodeURIComponent(orderText());
     sendBtn.target = "_blank"; sendBtn.rel = "noopener";
     sendBtn.textContent = "إرسال الطلب على واتساب";
+    sendBtn.addEventListener("click", function(){ sendToStore(); });
     var copyBtn = document.createElement("button");
     copyBtn.className = "btn btn-ghost btn-sm"; copyBtn.type = "button";
     copyBtn.textContent = "نسخ كود الطلب";
-    copyBtn.addEventListener("click", function(){ copyText(b64e(answers)); });
+    copyBtn.addEventListener("click", function(){ copyText(b64e(answers)); sendToStore(); });
     var again = document.createElement("button");
     again.className = "btn btn-ghost btn-sm"; again.type = "button";
     again.textContent = "من الأول";
